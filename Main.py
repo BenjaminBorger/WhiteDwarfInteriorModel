@@ -4,7 +4,7 @@ import matplotlib.pyplot as plt
 from matplotlib.collections import LineCollection
 from scipy.integrate import solve_ivp
 from scipy.optimize import brentq
-from scipy.constants import G, c, hbar, m_e, m_n
+from scipy.constants import G, c, hbar, m_e, m_n, gas_constant as R_const
 from astropy.constants import M_sun
 import helpers.pdeSolver as pdeSolver
 from matplotlib.colors import LinearSegmentedColormap
@@ -12,6 +12,7 @@ from helpers.pdeSolver import K_nonrel,K_rel,triggerPressure
 from helpers.pdeSolver import solveWithSwitch,solveWithoutSwitch, find_eps_c,delete_last_line
 import shutil
 import pandas as pd
+from helpers.tempEOS import eos
 import os
 #adding a bit of a accretion add part to eo
 #cooling curves 
@@ -23,11 +24,14 @@ plt.rcParams["font.family"] = "serif"
 plt.rcParams["font.serif"] = ["Times New Roman"]
 
 class WhiteDwarf: # creates an object: white dwarf which lists will be stored contianing each value. needed for plotting later. 
-    def __init__(self, index, rPoints, mPoints, pPoints):
+    def __init__(self, index, rPoints, mPoints, pPoints, coreTemp,atmBase):
         self.index = index
         self.rPoints = rPoints
         self.mPoints = mPoints
         self.pPoints = pPoints
+        self.coreTemp = coreTemp
+        self.atmBase = atmBase
+
         
 def loadbar(i, total, prefix="", suffix="", decimals=1, fill='>'):
     pct = f'{100 * i / total:.{decimals}f}%'
@@ -83,12 +87,12 @@ def run_stars(use_cache=True): # meat of the bloody matter
         if i in cache.index: #if we have a cache index for this star
             eps_c = cache.loc[i, "epsilon"] # epsilon c equals the thing in that table
         else:
-            eps_c = find_eps_c(i, rel=False) # find eps c if not in table (if no cache) this is the bit annoying ignore rel = False. been taken out
+            eps_c = find_eps_c(i, poly=True) # find eps c if not in table (if no cache) this is the bit annoying ignore rel = False. been taken out
 
         if eps_c is None or np.isnan(eps_c): # as soon as we hit a wall and cant compute any more, stop the loop
             break #help help
 
-        r, m, radius_grid, states = solveWithSwitch(eps_c, allpoints=True) # solve the equation for this star and return final radius r final mass m a grid of all the radii and the states [mass,pressure]
+        r, m, radius_grid, states,AtmStartRadius,AtmStartStates = solveWithSwitch(eps_c, allpoints=True) # solve the equation for this star and return final radius r final mass m a grid of all the radii and the states [mass,pressure]
         limit_mass = max(limit_mass, m) # largest mass is the maximum between the largest mass up to now and the largest mass just returned
 
 
@@ -100,7 +104,7 @@ def run_stars(use_cache=True): # meat of the bloody matter
        # plt.plot(np.asarray(states[0]) / M_sun.value, np.asarray(radius_grid) / 1000)
 
         
-        starProfiles.append(WhiteDwarf(i,radius_grid/1000,states[0]/M_sun,states[1])) # add object to starProfiles with its index, all the raddi and corresponding masses and pressures
+        starProfiles.append(WhiteDwarf(i,radius_grid/1000,states[0]/M_sun,states[1],10**7,[AtmStartRadius,AtmStartStates[0]])) # add object to starProfiles with its index, all the raddi and corresponding masses and pressures
         
 
         rows.append({ # static quantaties in a dictionary
@@ -122,38 +126,38 @@ def run_stars(use_cache=True): # meat of the bloody matter
 fig,ax = plt.subplots()#create subplots
 
 
-
+ # plots simple polytopic approximations
+#plot vertical line at relatavistic limit 
+ # centre around trigger pressure
 #######################################No Switch################################################
-p_values = np.logspace(17,23, 60) # pascals. test values of presure
-NRMs, NRRs = [], [] # Non Rel Masses and Non Rel Radii
-RMs,RRs = [], [] # Rel Masses and Rel Radii
-#print() # newline
-print("Calculating rough approximation of polytropes...")
-for p0 in p_values: # for each P value
-    NonRelR, NonRelM= solveWithoutSwitch(p0, rel=False) # get the Rs and Ms with imputted p0
-    pRR, pRM = solveWithoutSwitch(p0, rel=True)
-    NRRs.append(NonRelR)
-    NRMs.append(NonRelM)
-    RRs.append(pRR)
-    RMs.append(pRM)
-def plotSimpMod():
-    #ax.plot(np.array(NRMs)/M_sun.value, np.array(NRRs)/1000)#plot
+def milestone():
+    
+    p_values = np.logspace(17,23.5, 60) # pascals. test values of presure
+    NRMs, NRRs = [], [] # Non Rel Masses and Non Rel Radii
+    RMs,RRs = [], [] # Rel Masses and Rel Radii
+    #print() # newline
+    print("Calculating rough approximation of polytropes...")
+    for p0 in p_values: # for each P value
+        NonRelR, NonRelM= solveWithoutSwitch(p0, rel=False) # get the Rs and Ms with imputted p0
+        pRR, pRM = solveWithoutSwitch(p0, rel=True)
+        NRRs.append(NonRelR)
+        NRMs.append(NonRelM)
+        RRs.append(pRR)
+        RMs.append(pRM)
+    def plotSimpMod():
+        #ax.plot(np.array(NRMs)/M_sun.value, np.array(NRRs)/1000)#plot
 
-    ax.plot(np.array(NRMs)/M_sun.value, np.array(NRRs)/1000, lw = 3,c = "Blue")#plot
-    ax.plot(np.array(RMs)/M_sun.value, np.array(RRs)/1000, lw = 3, c = "Red")
-    #ax.ticklabel_format(style="plain", axis="x")
-#plt.xscale('log')
-#plt.yscale('log')
+        ax.plot(np.array(NRMs)/M_sun.value, np.array(NRRs)/1000, lw = 3,c = "Blue")#plot
+        ax.plot(np.array(RMs)/M_sun.value, np.array(RRs)/1000, lw = 3, c = "Red")
+        #ax.ticklabel_format(style="plain", axis="x")
+    #plt.xscale('log')
+    #plt.yscale('log')
+    plotSimpMod()
+    print(f'Fully relatavistic star\'s mass: {RMs[-1]/M_sun.value} solar masses')
+    ax.vlines(RMs[-1]/M_sun.value, ymin=0,ymax=RRs[-1]/1000, linestyles = 'dashed', alpha = 0.8 ,lw = 1.5 , colors = 'black')
+
 #######################################No Switch End ################################################
 
-plotSimpMod() # plots simple polytopic approximations
-
-#plot vertical line at relatavistic limit 
-ax.vlines(RMs[-1]/M_sun.value, ymin=0,ymax=RRs[-1]/1000, linestyles = 'dashed', alpha = 0.8 ,lw = 1.5 , colors = 'black')
- # centre around trigger pressure
-
-
-plottingSwitch = False
 
 colourMap = 'managua_r'
 #unpack starprofiles into seperate classes and plot each
@@ -178,11 +182,18 @@ def plotSwitch():
         radiiProfile = profiles[i].rPoints
         massProfile = profiles[i].mPoints
         pressureProfile = profiles[i].pPoints
+        atmRadius = profiles[i].atmBase[0]
+        atmM = profiles[i].atmBase[1]
         #print(massProfile)
         #print(radiiProfile)
         points = np.array([massProfile, radiiProfile]).T.reshape(-1, 1, 2)
         segments = np.concatenate([points[:-1], points[1:]], axis=1)
-        
+
+
+
+        ax.scatter( atmM/ M_sun.value, atmRadius / 1000, color='black', zorder=5)
+
+
         #norm = plt.Normalize(pressureProfile.min(), pressureProfile.max())
         lc = LineCollection(segments, cmap=colourMap, norm=norm)
         mid_p = 0.5 * (pressureProfile[:-1] + pressureProfile[1:])
@@ -205,7 +216,7 @@ def plotSwitch():
 plotSwitch()
 
 
-print(f'Fully relatavistic star\'s mass: {RMs[-1]/M_sun.value} solar masses')
+
 ##ax.set_title('Rel Rad Mass Relation')
 
 from matplotlib.ticker import ScalarFormatter, FixedLocator, NullFormatter
